@@ -1,7 +1,5 @@
 # macos一键aea脚本
 
-双击 `准备固件.command`，可以从 iPhone 的 IPSW 固件中提取运营商配置。脚本会解压固件、解密并装载系统镜像，将 `Carrier Bundles/iPhone` 导出到桌面的 `aeota/Output/`。
-
 ## 运行前准备
 
 - 脚本支持 **macOS 14 及以上版本**，不支持直接在 Windows 上运行。Windows 用户需要先启动 macOS 14 或更高版本的虚拟机，再在虚拟机内运行脚本。
