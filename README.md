@@ -1,6 +1,7 @@
 # macos一键aea脚本
 
 脚本鸣谢：ChatGPT-6.2 Astra
+
 方案步骤：Akari Zeng
 
 ## 运行前准备
