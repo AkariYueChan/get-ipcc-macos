@@ -7,6 +7,33 @@ fail() {
     exit 1
 }
 
+retry_download() {
+    local label=$1 rc
+    local -i retries=0 max_retries=5
+    shift
+    while true; do
+        "$@" && return 0
+        rc=$?
+        case $rc in
+            129|130|143) return "$rc" ;;
+        esac
+        if (( retries == max_retries )); then
+            print -u2 -r -- "$label 失败（退出码 $rc），已用完 $max_retries 次重试。请检查网络和代理设置，然后重新启动“执行这个.command”。"
+            return "$rc"
+        fi
+        (( ++retries ))
+        print -u2 -r -- "$label 失败（退出码 $rc）。2 秒后进行第 $retries/$max_retries 次重试。"
+        /bin/sleep 2
+    done
+}
+
+download_file() {
+    local url=$1 destination=$2
+    retry_download "下载 ${destination:t}" /usr/bin/curl --fail --location --show-error \
+        --retry 0 --connect-timeout 20 --speed-limit 1 --speed-time 60 --remove-on-error \
+        --output "$destination" "$url"
+}
+
 usable_git() {
     local candidate
     candidate=$(command -v git) || return 1
@@ -52,8 +79,7 @@ prepare_repo() {
             "$git_bin" clone "$remote.git" "$staged"
         else
             print -r -- "未找到可用的 Git，使用 macOS 自带的 curl 和 tar 获取 aeota 源码。"
-            /usr/bin/curl --fail --location --show-error --retry 2 \
-                --output "$scratch/aeota.tar.gz" "https://codeload.github.com/dhinakg/aeota/tar.gz/HEAD"
+            download_file "https://codeload.github.com/dhinakg/aeota/tar.gz/HEAD" "$scratch/aeota.tar.gz"
             /bin/mkdir "$staged"
             /usr/bin/tar -xzf "$scratch/aeota.tar.gz" --strip-components 1 -C "$staged"
             [[ -f "$staged/Makefile" && -f "$staged/src/hpke.swift" ]] || fail "下载的 aeota 源码不完整。"
@@ -237,7 +263,7 @@ install_python() {
     local url=https://www.python.org/ftp/python/3.14.10/python-3.14.10-macos11.pkg
     local checksum=286c7018aa2730f6747ca433dccdc2b31be45f078a9ea0ffa44d5f06368fd2d7
     print -r -- "PATH 中未找到 Python 3.10+。正在下载 Python 官方 macOS 安装包。"
-    /usr/bin/curl --fail --location --show-error --retry 2 --output "$package" "$url"
+    download_file "$url" "$package"
     print -r -- "$checksum  $package" | /usr/bin/shasum -a 256 -c -
     /usr/sbin/pkgutil --check-signature "$package" >/dev/null
     /usr/bin/sudo /usr/sbin/installer -pkg "$package" -target /
@@ -273,7 +299,8 @@ sys.exit(not (valid and os.path.samefile(sys.prefix, sys.argv[1])))
         "$env_python" -I -m ensurepip --upgrade || fail "无法为该虚拟环境初始化 pip。"
     fi
     print -r -- "正在从 requirements.txt 安装依赖：$env_python"
-    "$env_python" -I -m pip install -r requirements.txt
+    PIP_RESUME_RETRIES=0 PIP_DISABLE_PIP_VERSION_CHECK=1 retry_download "pip 下载并安装依赖" \
+        "$env_python" -I -m pip install --retries 0 --timeout 30 -r requirements.txt
     "$env_python" -I -m pip check
 }
 
