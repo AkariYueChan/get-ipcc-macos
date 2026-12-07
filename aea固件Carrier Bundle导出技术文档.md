@@ -37,6 +37,8 @@
 
 在该镜像的卷内查找 `System/Library/Carrier Bundles/iPhone`，同时兼容 `System/Libraries/Carrier Bundles/iPhone`。使用 `ditto` 复制整个 `iPhone` 目录及符号链接，将**副本**按本机日期和当日编号命名。当天首次导出使用 `001`，以后使用当日已有最大编号加一。例如，连续两次导出可得到 `Output/2026-11-30-001/` 和 `Output/2026-11-30-002/`。
 
+脚本在复制结束后对本次装载的镜像设备执行 `hdiutil detach`。如果导出失败或用户按 Ctrl+C 中断，也会尝试弹出该设备。复用的已有挂载由原挂载者管理。
+
 ## 5. 选择查看方式并结束
 
 导出完成后，终端提示转换 `.bundle` 可能需要额外时间，并等待输入 `y` 或 `n`。

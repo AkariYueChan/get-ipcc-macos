@@ -475,8 +475,10 @@ open_dmg_and_export_bundles() {
     "$repo/.env/bin/python" -I - "$dmg" "$repo/Output" <<'PY'
 import os
 import plistlib
+import signal
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -486,6 +488,52 @@ image = Path(sys.argv[1]).resolve(strict=True)
 def mount_points(info):
     return [entry["mount-point"] for entry in info.get("system-entities", [])
             if entry.get("mount-point") and os.path.isdir(entry["mount-point"])]
+
+stop_signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+def stop(signum, frame):
+    sys.exit(128 + signum)
+
+@contextmanager
+def defer_interrupts():
+    # 等 hdiutil 返回设备名或完成弹出，再响应中断。
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, stop_signals)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+@contextmanager
+def mounted_volumes(image):
+    attached = plistlib.loads(subprocess.check_output(["/usr/bin/hdiutil", "info", "-plist"]))
+    volumes = []
+    for item in attached.get("images", []):
+        if item.get("image-path") and Path(item["image-path"]).resolve() == image:
+            volumes.extend(mount_points(item))
+    if volumes:
+        yield volumes
+        return
+
+    device = None
+    try:
+        print(f"正在只读装载：{image}", file=sys.stderr, flush=True)
+        with defer_interrupts():
+            info = plistlib.loads(subprocess.check_output(
+                ["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-plist", image]))
+            # detach 接受镜像内的设备节点，即使此时没有可用的挂载点。
+            device = next((entry["dev-entry"] for entry in info.get("system-entities", [])
+                           if entry.get("dev-entry")), None)
+            if not device:
+                sys.exit(f"macOS 未返回镜像设备，无法自动弹出：{image}")
+        volumes = mount_points(info)
+        if not volumes:
+            sys.exit("镜像已连接，但 macOS 未返回可打开的挂载点。")
+        yield volumes
+    finally:
+        if device:
+            with defer_interrupts():
+                print(f"正在弹出镜像：{device}（{image.name}）", file=sys.stderr, flush=True)
+                subprocess.run(["/usr/bin/hdiutil", "detach", device], stdout=sys.stderr, check=True)
 
 def export_iphone_bundles(volumes, output):
     sources = set()
@@ -518,22 +566,15 @@ def export_iphone_bundles(volumes, output):
     print(f"已导出：{destination}", file=sys.stderr)
     return destination
 
+for sig in stop_signals:
+    signal.signal(sig, stop)
 try:
-    attached = plistlib.loads(subprocess.check_output(["/usr/bin/hdiutil", "info", "-plist"]))
-    volumes = []
-    for item in attached.get("images", []):
-        if item.get("image-path") and Path(item["image-path"]).resolve() == image:
-            volumes.extend(mount_points(item))
-    if not volumes:
-        print(f"正在只读装载：{image}", file=sys.stderr, flush=True)
-        info = subprocess.check_output(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-plist", image])
-        volumes = mount_points(plistlib.loads(info))
-    if not volumes:
-        sys.exit("镜像已连接，但 macOS 未返回可打开的挂载点。")
-    for volume in dict.fromkeys(volumes):
-        subprocess.run(["/usr/bin/open", "-b", "com.apple.finder", volume], check=True)
-        print(f"已在 Finder 打开：{volume}", file=sys.stderr)
-    print(export_iphone_bundles(volumes, Path(sys.argv[2])))
+    with mounted_volumes(image) as volumes:
+        for volume in dict.fromkeys(volumes):
+            subprocess.run(["/usr/bin/open", "-b", "com.apple.finder", volume], check=True)
+            print(f"已在 Finder 打开：{volume}", file=sys.stderr)
+        destination = export_iphone_bundles(volumes, Path(sys.argv[2]))
+    print(destination)
 except subprocess.CalledProcessError as error:
     sys.exit(f"{Path(error.cmd[0]).name} 执行失败，退出码 {error.returncode}。")
 PY
